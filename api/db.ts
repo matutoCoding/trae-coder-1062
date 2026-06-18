@@ -181,7 +181,12 @@ if (windowCount === 0) {
   for (const row of windows) insertWindow.run(...row)
 }
 
-const today = new Date().toISOString().slice(0, 10)
+function getLocalToday(): string {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+const today = getLocalToday()
 const apptCount = (db.prepare('SELECT COUNT(*) as count FROM appointments').get() as { count: number }).count
 if (apptCount === 0) {
   const insertAppt = db.prepare(

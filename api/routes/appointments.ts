@@ -60,6 +60,17 @@ router.post('/', (req: Request, res: Response): void => {
     const end_time = `${String(endHour).padStart(2, '0')}:${String(endMin).padStart(2, '0')}`
 
     const allocation = findBestStation(db, date, start_time, pkg.duration, pkg.station_type)
+    if (!allocation.stationId) {
+      res.status(400).json({
+        success: false,
+        error: '没有可用工位',
+        details: {
+          reason: allocation.reason,
+          alternatives: allocation.alternatives,
+        },
+      })
+      return
+    }
 
     const id = uuidv4()
     const maxQueue = db.prepare('SELECT MAX(queue_number) as max FROM appointments').get() as { max: number | null }

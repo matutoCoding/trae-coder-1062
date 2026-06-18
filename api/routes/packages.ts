@@ -63,6 +63,16 @@ router.put('/:id', (req: Request, res: Response): void => {
 router.delete('/:id', (req: Request, res: Response): void => {
   try {
     const { id } = req.params
+    const count = db
+      .prepare('SELECT COUNT(*) as cnt FROM appointments WHERE package_id = ?')
+      .get(id) as { cnt: number }
+    if (count.cnt > 0) {
+      res.status(400).json({
+        success: false,
+        error: `该套餐已被 ${count.cnt} 个预约使用，无法删除。请先取消或完成相关预约。`,
+      })
+      return
+    }
     const result = db.prepare('DELETE FROM service_packages WHERE id = ?').run(id)
     if (result.changes === 0) {
       res.status(404).json({ success: false, error: 'Package not found' })

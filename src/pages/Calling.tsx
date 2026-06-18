@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
-import { Megaphone, ArrowRightLeft, TrendingDown } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Megaphone, ArrowRightLeft, TrendingDown, UserCheck, Clock } from "lucide-react";
 import { useStore } from "@/store";
-import type { WindowStatus, QueueEntry } from "@/store";
+import type { WindowStatus, QueueEntry, Appointment } from "@/store";
 
 function TransferModal({
   entry,
@@ -140,6 +140,115 @@ function WindowCard({
   );
 }
 
+function PendingCheckinList() {
+  const appointments = useStore((s) => s.appointments);
+  const fetchAppointments = useStore((s) => s.fetchAppointments);
+  const checkin = useStore((s) => s.checkin);
+  const [checkingInId, setCheckingInId] = useState<string | null>(null);
+
+  const today = useMemo(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }, []);
+
+  useEffect(() => {
+    fetchAppointments({ date: today });
+  }, [fetchAppointments, today]);
+
+  const pendingList = useMemo(
+    () =>
+      appointments.filter(
+        (a: Appointment) =>
+          a.date === today && (a.status === "pending" || a.status === "checked_in")
+      ),
+    [appointments, today]
+  );
+
+  const handleCheckin = async (id: string) => {
+    setCheckingInId(id);
+    await checkin(id);
+    setCheckingInId(null);
+  };
+
+  return (
+    <div className="card">
+      <div className="flex items-center justify-between mb-3">
+        <div className="flex items-center gap-2">
+          <UserCheck size={18} className="text-primary" />
+          <h3 className="font-heading font-bold text-primary-dark">今日预约 · 待叫号</h3>
+        </div>
+        <span className="text-xs font-body text-primary-dark/40">{pendingList.length} 条</span>
+      </div>
+
+      <div className="space-y-2 max-h-[300px] overflow-y-auto pr-1">
+        {pendingList.length === 0 && (
+          <div className="flex flex-col items-center py-8 text-primary-dark/30">
+            <Clock size={32} className="mb-2" />
+            <p className="text-sm font-body">今日暂无待叫号预约</p>
+          </div>
+        )}
+        {pendingList.map((a: Appointment) => {
+          const isCheckedIn = a.status === "checked_in" || a.status === "in_service";
+          const winName =
+            a.assigned_window_id === "w1"
+              ? "前台A"
+              : a.assigned_window_id === "w2"
+              ? "前台B"
+              : a.assigned_window_id === "w3"
+              ? "前台C"
+              : "";
+          return (
+            <div
+              key={a.id}
+              className="flex items-center justify-between p-3 rounded-xl bg-warm/40 hover:bg-warm transition-colors"
+            >
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-2 mb-0.5">
+                  <span className="text-sm font-heading font-bold text-primary-dark">
+                    {a.pet_name}
+                  </span>
+                  <span className="text-xs font-body text-primary-dark/50">
+                    {a.start_time}-{a.end_time}
+                  </span>
+                  {a.queue_number && (
+                    <span className="text-[10px] font-heading font-bold bg-primary text-white rounded-full px-1.5 py-0.5">
+                      #{a.queue_number}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2 text-xs font-body text-primary-dark/60">
+                  <span>{a.package_name}</span>
+                  <span>·</span>
+                  <span>{a.station_name || "未分配工位"}</span>
+                  {isCheckedIn && winName && (
+                    <>
+                      <span>·</span>
+                      <span className="text-blue-600 font-bold">已签到·{winName}</span>
+                    </>
+                  )}
+                </div>
+              </div>
+              {isCheckedIn ? (
+                <span className="text-xs font-heading font-bold text-blue-600 bg-blue-50 px-3 py-1.5 rounded-full whitespace-nowrap">
+                  已签到
+                </span>
+              ) : (
+                <button
+                  onClick={() => handleCheckin(a.id)}
+                  disabled={checkingInId === a.id}
+                  className="btn-primary text-xs py-1.5 px-3 whitespace-nowrap disabled:opacity-60"
+                >
+                  {checkingInId === a.id ? "签到中..." : "签到叫号"}
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export default function Calling() {
   const callingWindows = useStore((s) => s.callingWindows);
   const loadBalance = useStore((s) => s.loadBalance);
@@ -179,7 +288,7 @@ export default function Calling() {
 
   const maxScore = Math.max(...loadBalance.map((w) => w.loadScore), 1);
   const minScore = Math.min(...loadBalance.map((w) => w.loadScore), 0);
-  const hasImbalance = loadBalance.length > 1 && (maxScore - minScore) > 3;
+  const hasImbalance = loadBalance.length > 1 && maxScore - minScore > 3;
 
   return (
     <div className="max-w-6xl space-y-5">
@@ -202,6 +311,8 @@ export default function Calling() {
           </div>
         </div>
       )}
+
+      <PendingCheckinList />
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {callingWindows.map((ws) => (

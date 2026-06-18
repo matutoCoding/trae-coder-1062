@@ -71,7 +71,7 @@ export function findBestStation(
          WHERE station_id = ? AND date = ? AND status NOT IN ('cancelled')
          ORDER BY start_time`,
       )
-      .all(station.id, date) as ExistingAppointment[]
+      .all(station.id, date) as unknown as ExistingAppointment[]
 
     if (hasOverlap(existing, newStart, newEnd)) {
       scored.push({

@@ -42,6 +42,8 @@ interface Appointment {
   duration?: number;
   price?: number;
   station_type?: string;
+  package_pet_type?: string;
+  station_type_name?: string;
 }
 
 interface AllocationResult {
@@ -103,28 +105,47 @@ interface WindowLoad {
   loadScore: number;
 }
 
+interface Toast {
+  id: string;
+  type: "success" | "error" | "info";
+  message: string;
+}
+
 type ActivePage = "dashboard" | "appointments" | "stations" | "calling" | "packages";
 
-async function apiFetch<T>(url: string, options?: RequestInit): Promise<T | null> {
+async function apiFetch<T>(
+  url: string,
+  options?: RequestInit
+): Promise<{ data: T | null; error: string | null; raw?: unknown }> {
   try {
     const res = await fetch(url, {
       headers: { "Content-Type": "application/json" },
       ...options,
     });
-    if (!res.ok) return null;
     const json = await res.json();
-    if (json && json.success && json.data !== undefined) {
-      return json.data as T;
+    if (!res.ok) {
+      return {
+        data: null,
+        error: (json && json.error) || `请求失败 (${res.status})`,
+        raw: json,
+      };
     }
-    return json as T;
-  } catch {
-    return null;
+    if (json && json.success && json.data !== undefined) {
+      return { data: json.data as T, error: null, raw: json };
+    }
+    return { data: json as T, error: null, raw: json };
+  } catch (e) {
+    return { data: null, error: (e as Error).message || "网络错误" };
   }
 }
 
 interface AppState {
   activePage: ActivePage;
   setActivePage: (page: ActivePage) => void;
+
+  toasts: Toast[];
+  addToast: (type: Toast["type"], message: string) => void;
+  removeToast: (id: string) => void;
 
   stations: Station[];
   fetchStations: () => Promise<void>;
@@ -140,8 +161,11 @@ interface AppState {
 
   appointments: Appointment[];
   allocationResult: AllocationResult | null;
+  lastCreateError: string | null;
   fetchAppointments: (params?: Record<string, string>) => Promise<void>;
-  createAppointment: (data: Record<string, unknown>) => Promise<{ appointment: Appointment; allocation: AllocationResult } | null>;
+  createAppointment: (
+    data: Record<string, unknown>
+  ) => Promise<{ appointment: Appointment; allocation: AllocationResult } | null>;
   cancelAppointment: (id: string) => Promise<boolean>;
 
   callingWindows: WindowStatus[];
@@ -150,7 +174,11 @@ interface AppState {
   fetchLoadBalance: () => Promise<void>;
   checkin: (appointmentId: string) => Promise<QueueEntry | null>;
   callNext: (windowId: string) => Promise<QueueEntry | null>;
-  transferEntry: (entryId: string, fromWindowId: string, toWindowId: string) => Promise<QueueEntry | null>;
+  transferEntry: (
+    entryId: string,
+    fromWindowId: string,
+    toWindowId: string
+  ) => Promise<QueueEntry | null>;
 
   dashboard: DashboardOverview | null;
   stationTimelines: StationTimeline[];
@@ -164,167 +192,226 @@ export const useStore = create<AppState>((set, get) => ({
   activePage: "dashboard",
   setActivePage: (page) => set({ activePage: page }),
 
+  toasts: [],
+  addToast: (type, message) => {
+    const id = crypto.randomUUID();
+    set({ toasts: [...get().toasts, { id, type, message }] });
+    setTimeout(() => {
+      set({ toasts: get().toasts.filter((t) => t.id !== id) });
+    }, 3500);
+  },
+  removeToast: (id) => set({ toasts: get().toasts.filter((t) => t.id !== id) }),
+
   stations: [],
   fetchStations: async () => {
-    const data = await apiFetch<Station[]>("/api/stations");
+    const { data } = await apiFetch<Station[]>("/api/stations");
     if (data) set({ stations: data });
   },
   createStation: async (data) => {
-    const result = await apiFetch<Station>("/api/stations", {
+    const res = await apiFetch<Station>("/api/stations", {
       method: "POST",
       body: JSON.stringify(data),
     });
-    if (result) {
-      set({ stations: [...get().stations, result] });
-      return result;
+    if (res.data) {
+      set({ stations: [...get().stations, res.data] });
+      get().addToast("success", "工位已创建");
+      return res.data;
     }
+    get().addToast("error", res.error || "创建失败");
     return null;
   },
   updateStation: async (id, data) => {
-    const result = await apiFetch<Station>(`/api/stations/${id}`, {
+    const res = await apiFetch<Station>(`/api/stations/${id}`, {
       method: "PUT",
       body: JSON.stringify(data),
     });
-    if (result) {
-      set({ stations: get().stations.map((s) => (s.id === id ? result : s)) });
-      return result;
+    if (res.data) {
+      set({ stations: get().stations.map((s) => (s.id === id ? res.data! : s)) });
+      get().addToast("success", "工位已更新");
+      return res.data;
     }
+    get().addToast("error", res.error || "更新失败");
     return null;
   },
   deleteStation: async (id) => {
-    const result = await apiFetch<{ success: boolean }>(`/api/stations/${id}`, { method: "DELETE" });
-    if (result) {
+    const res = await apiFetch<{ success: boolean }>(`/api/stations/${id}`, {
+      method: "DELETE",
+    });
+    if (res.data) {
       set({ stations: get().stations.filter((s) => s.id !== id) });
+      get().addToast("success", "工位已删除");
       return true;
     }
+    get().addToast("error", res.error || "删除失败");
     return false;
   },
 
   packages: [],
   fetchPackages: async () => {
-    const data = await apiFetch<ServicePackage[]>("/api/packages");
+    const { data } = await apiFetch<ServicePackage[]>("/api/packages");
     if (data) set({ packages: data });
   },
   createPackage: async (data) => {
-    const result = await apiFetch<ServicePackage>("/api/packages", {
+    const res = await apiFetch<ServicePackage>("/api/packages", {
       method: "POST",
       body: JSON.stringify(data),
     });
-    if (result) {
-      set({ packages: [...get().packages, result] });
-      return result;
+    if (res.data) {
+      set({ packages: [...get().packages, res.data] });
+      get().addToast("success", "套餐已创建");
+      return res.data;
     }
+    get().addToast("error", res.error || "创建失败");
     return null;
   },
   updatePackage: async (id, data) => {
-    const result = await apiFetch<ServicePackage>(`/api/packages/${id}`, {
+    const res = await apiFetch<ServicePackage>(`/api/packages/${id}`, {
       method: "PUT",
       body: JSON.stringify(data),
     });
-    if (result) {
-      set({ packages: get().packages.map((p) => (p.id === id ? result : p)) });
-      return result;
+    if (res.data) {
+      set({ packages: get().packages.map((p) => (p.id === id ? res.data! : p)) });
+      get().addToast("success", "套餐已更新");
+      return res.data;
     }
+    get().addToast("error", res.error || "更新失败");
     return null;
   },
   deletePackage: async (id) => {
-    const result = await apiFetch<{ success: boolean }>(`/api/packages/${id}`, { method: "DELETE" });
-    if (result) {
+    const res = await apiFetch<{ success: boolean }>(`/api/packages/${id}`, {
+      method: "DELETE",
+    });
+    if (res.data) {
       set({ packages: get().packages.filter((p) => p.id !== id) });
+      get().addToast("success", "套餐已删除");
       return true;
     }
+    get().addToast("error", res.error || "删除失败");
     return false;
   },
 
   appointments: [],
   allocationResult: null,
+  lastCreateError: null,
   fetchAppointments: async (params) => {
     const query = params ? "?" + new URLSearchParams(params).toString() : "";
-    const data = await apiFetch<Appointment[]>(`/api/appointments${query}`);
+    const { data } = await apiFetch<Appointment[]>(`/api/appointments${query}`);
     if (data) set({ appointments: data });
   },
   createAppointment: async (data) => {
-    const result = await apiFetch<{ data: Appointment; allocation: AllocationResult }>("/api/appointments", {
+    const res = await apiFetch<Appointment>("/api/appointments", {
       method: "POST",
       body: JSON.stringify(data),
     });
-    if (result) {
-      const appt = result.data || (result as unknown as Appointment);
-      const alloc = result.allocation;
+    if (res.data && res.raw) {
+      const raw = res.raw as { data: Appointment; allocation: AllocationResult };
+      const appt = raw.data || res.data;
+      const alloc = raw.allocation;
       set({
         appointments: [...get().appointments, appt],
         allocationResult: alloc,
+        lastCreateError: null,
       });
+      get().addToast("success", `预约已创建，分配至${alloc.reason.split(" ")[0]}`);
       return { appointment: appt, allocation: alloc };
     }
+    set({ lastCreateError: res.error });
+    get().addToast("error", res.error || "创建预约失败");
     return null;
   },
   cancelAppointment: async (id) => {
-    const result = await apiFetch<Appointment>(`/api/appointments/${id}`, { method: "DELETE" });
-    if (result) {
-      set({ appointments: get().appointments.map((a) => (a.id === id ? result : a)) });
+    const res = await apiFetch<Appointment>(`/api/appointments/${id}`, {
+      method: "DELETE",
+    });
+    if (res.data) {
+      set({
+        appointments: get().appointments.map((a) => (a.id === id ? res.data! : a)),
+      });
+      get().addToast("success", "预约已取消");
       return true;
     }
+    get().addToast("error", res.error || "取消失败");
     return false;
   },
 
   callingWindows: [],
   loadBalance: [],
   fetchCallingWindows: async () => {
-    const data = await apiFetch<WindowStatus[]>("/api/calling/windows");
+    const { data } = await apiFetch<WindowStatus[]>("/api/calling/windows");
     if (data) set({ callingWindows: data });
   },
   fetchLoadBalance: async () => {
-    const data = await apiFetch<LoadBalanceInfo[]>("/api/calling/load-balance");
+    const { data } = await apiFetch<LoadBalanceInfo[]>("/api/calling/load-balance");
     if (data) set({ loadBalance: data });
   },
   checkin: async (appointmentId) => {
-    const result = await apiFetch<QueueEntry>("/api/calling/checkin", {
+    const res = await apiFetch<QueueEntry>("/api/calling/checkin", {
       method: "POST",
       body: JSON.stringify({ appointmentId }),
     });
-    if (result) {
+    if (res.data) {
       await get().fetchCallingWindows();
       await get().fetchLoadBalance();
+      await get().fetchAppointments();
+      const winName =
+        res.data.windowId === "w1"
+          ? "前台A"
+          : res.data.windowId === "w2"
+          ? "前台B"
+          : "前台C";
+      get().addToast("success", `已签到，分配至${winName}，排队号 ${res.data.queueNumber}`);
+      return res.data;
     }
-    return result;
+    get().addToast("error", res.error || "签到失败");
+    return null;
   },
   callNext: async (windowId) => {
-    const result = await apiFetch<QueueEntry>("/api/calling/call-next", {
+    const res = await apiFetch<QueueEntry>("/api/calling/call-next", {
       method: "POST",
       body: JSON.stringify({ windowId }),
     });
-    if (result) {
+    if (res.data) {
       await get().fetchCallingWindows();
+      await get().fetchAppointments();
+      return res.data;
     }
-    return result;
+    if (res.error) get().addToast("error", res.error);
+    return null;
   },
   transferEntry: async (entryId, fromWindowId, toWindowId) => {
-    const result = await apiFetch<QueueEntry>("/api/calling/transfer", {
+    const res = await apiFetch<QueueEntry>("/api/calling/transfer", {
       method: "POST",
       body: JSON.stringify({ entryId, fromWindowId, toWindowId }),
     });
-    if (result) {
+    if (res.data) {
       await get().fetchCallingWindows();
       await get().fetchLoadBalance();
+      await get().fetchAppointments();
+      const winName =
+        toWindowId === "w1" ? "前台A" : toWindowId === "w2" ? "前台B" : "前台C";
+      get().addToast("success", `已转移至${winName}`);
+      return res.data;
     }
-    return result;
+    get().addToast("error", res.error || "转移失败");
+    return null;
   },
 
   dashboard: null,
   stationTimelines: [],
   windowLoads: [],
   fetchDashboard: async () => {
-    const data = await apiFetch<DashboardOverview>("/api/dashboard/overview");
+    const { data } = await apiFetch<DashboardOverview>("/api/dashboard/overview");
     if (data) set({ dashboard: data });
   },
   fetchStationTimelines: async (date) => {
     const query = date ? `?date=${date}` : "";
-    const data = await apiFetch<StationTimeline[]>(`/api/dashboard/station-timeline${query}`);
+    const { data } = await apiFetch<StationTimeline[]>(
+      `/api/dashboard/station-timeline${query}`
+    );
     if (data) set({ stationTimelines: data });
   },
   fetchWindowLoads: async () => {
-    const data = await apiFetch<WindowLoad[]>("/api/dashboard/window-load");
+    const { data } = await apiFetch<WindowLoad[]>("/api/dashboard/window-load");
     if (data) set({ windowLoads: data });
   },
 }));
@@ -344,4 +431,5 @@ export type {
   StationType,
   StationStatus,
   AppointmentStatus,
+  Toast,
 };

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { LayoutDashboard, Calendar, Scissors, Megaphone, Package, Menu, X } from "lucide-react";
 import { useStore } from "@/store";
-import type { ActivePage } from "@/store";
+import type { ActivePage, Toast as ToastType } from "@/store";
 
 const navItems: { key: ActivePage; label: string; icon: React.ReactNode; path: string }[] = [
   { key: "dashboard", label: "仪表盘", icon: <LayoutDashboard size={20} />, path: "/" },
@@ -11,6 +11,32 @@ const navItems: { key: ActivePage; label: string; icon: React.ReactNode; path: s
   { key: "calling", label: "叫号管理", icon: <Megaphone size={20} />, path: "/calling" },
   { key: "packages", label: "套餐管理", icon: <Package size={20} />, path: "/packages" },
 ];
+
+function ToastContainer() {
+  const toasts = useStore((s) => s.toasts);
+  const removeToast = useStore((s) => s.removeToast);
+  const colorMap: Record<ToastType["type"], string> = {
+    success: "bg-emerald",
+    error: "bg-red-500",
+    info: "bg-primary",
+  };
+  return (
+    <div className="fixed top-4 right-4 z-[100] space-y-2 pointer-events-none">
+      {toasts.map((t) => (
+      <div
+        key={t.id}
+        onClick={() => removeToast(t.id)}
+        className={`${colorMap[t.type]} text-white px-4 py-2.5 rounded-xl shadow-warm-lg text-sm font-body shadow-lg pointer-events-auto flex items-center justify-between gap-3 min-w-[240px] animate-slide-in`}
+      >
+        <span>{t.message}</span>
+        <button onClick={() => removeToast(t.id)} className="opacity-70 hover:opacity-100">
+          <X size={14} />
+        </button>
+      </div>
+    ))}
+    </div>
+  );
+}
 
 export default function Layout({ children }: { children: React.ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -89,6 +115,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           {children}
         </div>
       </main>
+      <ToastContainer />
     </div>
   );
 }
